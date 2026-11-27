@@ -18,7 +18,7 @@ on:
     - cron: '0 16 * * *' # Run automatically at 16:00 UTC (00:00 Beijing time) every day
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: lucky-apk-${{ github.ref }}
@@ -32,6 +32,13 @@ jobs:
       should_build: ${{ steps.check.outputs.should_build }}
       latest_version: ${{ steps.check.outputs.latest_version }}
     steps:
+      - name: Checkout scripts
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            scripts
+          sparse-checkout-cone-mode: true
+
       - name: Check latest version
         id: check
         shell: bash
@@ -39,53 +46,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          
-          # Fetch the latest version from the official site using Python
-          # Using the same logic as prepare-latest-lucky.sh but simplified
-          LATEST_TAG=$(curl -fsSL --connect-timeout 15 --retry 5 --retry-delay 3 "https://release.66666.host/" | python3 -c "
-          import sys, re
-          try:
-              html = sys.stdin.read()
-              tags = re.findall(r'v\d+\.\d+\.\d+(?:beta\d*)?', html)
-              if not tags:
-                  raise SystemExit('No tags found')
 
-              versions = []
-              for tag in set(tags):
-                  match = re.match(r'^v(\d+)\.(\d+)\.(\d+)(?:beta(\d*))?$', tag)
-                  if match:
-                      major, minor, patch, beta = match.groups()
-                      stable_rank = 1 if beta is None else 0
-                      beta_number = int(beta or 0) if beta is not None else 0
-                      versions.append(((int(major), int(minor), int(patch), stable_rank, beta_number), tag))
+          bash scripts/prepare-latest-lucky.sh --check-only
 
-              if not versions:
-                  raise SystemExit('No valid versions found')
+          LATEST_TAG="$(grep '^latest_tag=' "$GITHUB_OUTPUT" | tail -n 1 | cut -d= -f2-)"
+          RELEASE_TAG="$(grep '^release_tag=' "$GITHUB_OUTPUT" | tail -n 1 | cut -d= -f2-)"
 
-              print(max(versions)[1])
-          except Exception as e:
-              print(f'Error fetching latest version: {e}')
-              raise SystemExit(1)
-          ")
-          
           echo "Latest official version: $LATEST_TAG"
-          
-          # Fetch the latest release tag (including pre-releases) from our GitHub repository
-          CURRENT_TAG=$(gh api repos/${{ github.repository }}/releases --jq '.[0].tag_name' 2>/dev/null || echo "none")
-          echo "Current GitHub release: $CURRENT_TAG"
-          
-          # Format the official tag to match our repository's tag format (lucky-x.x.x)
-          # Assuming the repo tags are named like "lucky-3.0.0_beta6"
-          FORMATTED_TAG="lucky-${LATEST_TAG#v}"
-          FORMATTED_TAG="${FORMATTED_TAG/beta/_beta}"
-          
-          echo "Formatted target tag: $FORMATTED_TAG"
-          
-          if [ "$CURRENT_TAG" = "$FORMATTED_TAG" ] && [ "${{ github.event_name }}" = "schedule" ]; then
-            echo "Version is up to date. No need to build."
+          echo "Target GitHub release tag: $RELEASE_TAG"
+
+          if [ "${{ github.event_name }}" = "schedule" ] && gh release view "$RELEASE_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "Release $RELEASE_TAG already exists. Skipping scheduled build."
             echo "should_build=false" >> "$GITHUB_OUTPUT"
           else
-            echo "New version found or manual trigger. Building..."
+            echo "New version found or manual/push trigger. Proceeding with build..."
             echo "should_build=true" >> "$GITHUB_OUTPUT"
             echo "latest_version=$LATEST_TAG" >> "$GITHUB_OUTPUT"
           fi
@@ -95,7 +69,7 @@ jobs:
     needs: check-update
     if: needs.check-update.outputs.should_build == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
@@ -104,37 +78,48 @@ jobs:
           - arch: x86_64
             sdk_arch: x86_64-25.12.6
             core_arch: x86_64
+            build_luci: "1"
           - arch: aarch64_generic
             sdk_arch: aarch64_generic-25.12.6
             core_arch: arm64
+            build_luci: "0"
           - arch: arm_cortex-a7_neon-vfpv4
             sdk_arch: arm_cortex-a7_neon-vfpv4-25.12.6
             core_arch: armv7
+            build_luci: "0"
           - arch: mips_24kc
             sdk_arch: mips_24kc-25.12.6
             core_arch: mips_softfloat
+            build_luci: "0"
           - arch: mipsel_24kc
             sdk_arch: mipsel_24kc-25.12.6
             core_arch: mipsle_softfloat
+            build_luci: "0"
           - arch: i386_pentium4
             sdk_arch: i386_pentium4-25.12.6
             core_arch: i386
+            build_luci: "0"
     outputs:
       version: ${{ steps.meta.outputs.version }}
       tag: ${{ steps.meta.outputs.tag }}
-      core_arch: ${{ steps.meta.outputs.core_arch }}
       upstream_version: ${{ steps.meta.outputs.upstream_version }}
       release_url: ${{ steps.meta.outputs.release_url }}
-      source_url: ${{ steps.meta.outputs.source_url }}
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+
+      - name: Cache OpenWrt SDK archive
+        uses: actions/cache@v6
+        with:
+          path: .sdk-cache
+          key: openwrt-sdk-archive-v1-${{ matrix.sdk_arch }}
 
       - name: Prepare latest Lucky core
         shell: bash
         env:
           LUCKY_CORE_ARCH: ${{ matrix.core_arch }}
+          LUCKY_TARGET_TAG: ${{ needs.check-update.outputs.latest_version }}
         run: bash scripts/prepare-latest-lucky.sh
 
       - name: Export release metadata
@@ -146,46 +131,123 @@ jobs:
           {
             echo "version=${PKG_VERSION}"
             echo "tag=lucky-${PKG_VERSION}"
-            echo "core_arch=${LUCKY_CORE_ARCH}"
             echo "upstream_version=${LUCKY_UPSTREAM_VERSION}"
             echo "release_url=${LUCKY_RELEASE_ROOT}/${LUCKY_RELEASE_DIR}/"
-            echo "source_url=${LUCKY_SOURCE_URL}"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Build packages
-        uses: openwrt/gh-action-sdk@v11
-        env:
-          ARCH: ${{ matrix.sdk_arch }}
-          FEEDNAME: lucky
-          PACKAGES: lucky luci-app-lucky
+      - name: Prefetch SDK archive & build packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          IMAGE="ghcr.io/openwrt/sdk:${{ matrix.sdk_arch }}"
+          docker pull "$IMAGE"
+
+          mkdir -p .sdk-cache artifacts_out
+          cached_tar="$(find .sdk-cache -maxdepth 1 -type f -name '*sdk-*.tar.*' | head -n 1 || true)"
+
+          if [ -z "$cached_tar" ] || [ ! -f .sdk-cache/sha256sums_min ]; then
+            echo "SDK 缓存未命中，使用 aria2c 16 线程并发拉取 SDK (${{ matrix.sdk_arch }})..."
+            if ! command -v aria2c >/dev/null 2>&1; then
+              sudo apt-get update && sudo apt-get install -y aria2
+            fi
+            rm -rf .sdk-cache/*
+
+            eval "$(python3 - "$IMAGE" <<'PY'
+          import json, shlex, subprocess, sys
+          info = json.loads(subprocess.check_output(["docker", "image", "inspect", sys.argv[1]]))[0]
+          env = dict(item.split("=", 1) for item in info["Config"]["Env"] if "=" in item)
+          for k in ("TARGET", "VERSION_PATH", "DOWNLOAD_FILE"):
+              if k in env:
+                  print(f"{k}={shlex.quote(env[k])}")
+          PY
+            )"
+
+            DOWNLOAD_PATH="${VERSION_PATH}/targets/${TARGET}"
+            curl -fSL --connect-timeout 10 --retry 5 "https://downloads.cdn.openwrt.org/${DOWNLOAD_PATH}/sha256sums" -o .sdk-cache/sha256sums
+            curl -fSL --connect-timeout 10 --retry 5 "https://downloads.cdn.openwrt.org/${DOWNLOAD_PATH}/sha256sums.asc" -o .sdk-cache/sha256sums.asc
+
+            file_name="$(grep "$DOWNLOAD_FILE" .sdk-cache/sha256sums | cut -d '*' -f 2 | head -n 1)"
+            if [ -z "$file_name" ]; then
+              echo "错误: 未在 sha256sums 中找到匹配的 SDK ($DOWNLOAD_FILE)" >&2
+              exit 1
+            fi
+
+            aria2c \
+              --max-connection-per-server=16 \
+              --split=16 \
+              --min-split-size=1M \
+              --max-tries=10 \
+              --retry-wait=3 \
+              --summary-interval=10 \
+              --console-log-level=warn \
+              -d .sdk-cache \
+              -o "$file_name" \
+              "https://downloads.cdn.openwrt.org/${DOWNLOAD_PATH}/${file_name}" \
+              "https://downloads.openwrt.org/${DOWNLOAD_PATH}/${file_name}"
+
+            grep "$file_name" .sdk-cache/sha256sums > .sdk-cache/sha256sums_min
+            (cd .sdk-cache && sha256sum -c sha256sums_min)
+          else
+            echo "已命中本地 SDK 缓存: $(basename "$cached_tar")"
+          fi
+
+          host_uid="$(id -u)"
+          host_gid="$(id -g)"
+          restore_perms() {
+            sudo chown -R "${host_uid}:${host_gid}" .sdk-cache artifacts_out "$GITHUB_WORKSPACE"
+          }
+          trap restore_perms EXIT
+
+          sudo chown -R 1000:1000 .sdk-cache artifacts_out "$GITHUB_WORKSPACE"
+
+          docker run --rm \
+            -e BUILD_LUCI="${{ matrix.build_luci }}" \
+            -v "$GITHUB_WORKSPACE:/feed" \
+            -v "$GITHUB_WORKSPACE/.sdk-cache:/sdk-cache" \
+            -v "$GITHUB_WORKSPACE/artifacts_out:/artifacts" \
+            "$IMAGE" \
+            bash /feed/scripts/build-openwrt-apk.sh
 
       - name: Collect APK files
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p artifacts
-          cp -v .lucky-release.env artifacts/
-          
           arch="${{ matrix.arch }}"
-          # 创建基于架构的子目录，并在上传artifact时保留结构
           mkdir -p "artifacts/$arch"
-          
-          find bin -type f \( \
-            -name "lucky-*.apk" -o \
-            -name "luci-app-lucky-*.apk" -o \
-            -name "luci-i18n-lucky-zh-cn-*.apk" \
-          \) -print -exec cp -v {} "artifacts/$arch/" \;
-          
-          for apk in artifacts/$arch/*.apk; do
+          cp -v .lucky-release.env artifacts/
+          cp -v scripts/install-apk.sh "artifacts/$arch/install-apk.sh"
+          chmod 0755 "artifacts/$arch/install-apk.sh"
+
+          find artifacts_out/bin -type f -name "lucky-*.apk" \
+            -print -exec cp -v {} "artifacts/$arch/" \;
+
+          for apk in "artifacts/$arch"/*.apk; do
             name="$(basename "$apk")"
             clean_name="$(printf '%s' "$name" | sed -E 's/-r[0-9]+(\.apk)$/\1/')"
-            
             [ "$name" = "$clean_name" ] || mv -v "$apk" "artifacts/$arch/$clean_name"
           done
-          test -n "$(find artifacts -type f -name '*.apk' -print -quit)"
+
+          test -n "$(find "artifacts/$arch" -type f -name 'lucky-*.apk' -print -quit)"
+
+          if [ "${{ matrix.build_luci }}" = "1" ]; then
+            mkdir -p "artifacts/noarch"
+            find artifacts_out/bin -type f \( \
+              -name "luci-app-lucky-*.apk" -o \
+              -name "luci-i18n-lucky-zh-cn-*.apk" \
+            \) -print -exec cp -v {} "artifacts/noarch/" \;
+
+            for apk in "artifacts/noarch"/*.apk; do
+              name="$(basename "$apk")"
+              clean_name="$(printf '%s' "$name" | sed -E 's/-r[0-9]+(\.apk)$/\1/')"
+              [ "$name" = "$clean_name" ] || mv -v "$apk" "artifacts/noarch/$clean_name"
+            done
+
+            test -n "$(find "artifacts/noarch" -type f -name 'luci-app-lucky-*.apk' -print -quit)"
+            test -n "$(find "artifacts/noarch" -type f -name 'luci-i18n-lucky-zh-cn-*.apk' -print -quit)"
+          fi
 
       - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: lucky-${{ matrix.arch }}-apk
           path: artifacts/*
@@ -196,13 +258,12 @@ jobs:
     runs-on: ubuntu-24.04
     needs: build
     if: github.event_name != 'pull_request'
+    permissions:
+      contents: write
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
       - name: Download all APK artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: release-upload
           pattern: lucky-*-apk
@@ -213,14 +274,14 @@ jobs:
         run: |
           set -euo pipefail
           cd release-upload
+          test -d noarch
           for dir in */ ; do
-            # Remove trailing slash
             arch_dir="${dir%/}"
+            [ "$arch_dir" = "noarch" ] && continue
             if [ -d "$arch_dir" ]; then
+              cp -v noarch/*.apk "$arch_dir/"
               echo "Zipping architecture: $arch_dir"
-              zip -r "lucky-${{ needs.build.outputs.version }}-${arch_dir}.zip" "$arch_dir"
-              # Optional: You can remove the original apk files if you only want to release the zip
-              # rm -rf "$arch_dir"
+              zip -j "lucky-${{ needs.build.outputs.version }}-${arch_dir}.zip" "$arch_dir"/*
             fi
           done
 
@@ -229,29 +290,37 @@ jobs:
         run: |
           set -euo pipefail
           {
-            echo "Lucky ${{ needs.build.outputs.version }}"
+            echo "## Lucky ${{ needs.build.outputs.version }}"
             echo
-            echo "lucky 包已内置对应架构的 Lucky 核心，安装或启动时不会再下载核心。"
-            echo "核心来源: ${{ needs.build.outputs.release_url }}"
+            echo "- \`lucky\` 包已内置对应架构预编译核心，安装或启动服务时无需二次在线下载。"
+            echo "- \`luci-app-lucky\` 采用纯客户端 LuCI JS 构建，无需 \`luci-compat\` 兼容层。"
+            echo "- 核心来源: ${{ needs.build.outputs.release_url }}"
             echo
-            echo "请从 SSH 安装，不要使用 LuCI 上传软件包入口："
+            echo "### 方式一：SSH 一键自动识别架构在线安装"
             echo
             echo '```sh'
-            echo 'apk add --allow-untrusted ./lucky-*.apk ./luci-app-lucky-*.apk ./luci-i18n-lucky-zh-cn-*.apk'
-            echo '/etc/init.d/rpcd reload'
-            echo '/etc/init.d/uhttpd reload'
-            echo '/etc/init.d/lucky restart'
+            echo 'sh -c "$(wget -qO- https://raw.githubusercontent.com/${{ github.repository }}/main/scripts/online-install.sh)"'
             echo '```'
             echo
-            echo "LuCI 上传软件包入口执行 apk add 时不会带 --allow-untrusted，第三方未信任签名包会报 UNTRUSTED signature。"
+            echo "### 方式二：下载对应架构 Zip 解压上传至 \`/tmp\` 后安装"
             echo
-            echo "Files:"
-            find release-upload -type f -name "*.zip" -printf "- %f\n" | sort
+            echo '```sh'
+            echo 'cd /tmp'
+            echo 'sh ./install-apk.sh'
+            echo '# 或手动执行：'
+            echo '# apk add --allow-untrusted ./lucky-*.apk ./luci-app-lucky-*.apk ./luci-i18n-lucky-zh-cn-*.apk'
+            echo '```'
+            echo
+            echo "> 注意：请勿使用 LuCI 网页「上传软件包」入口（该入口不携带 \`--allow-untrusted\`，会报 \`UNTRUSTED signature\`）。"
+            echo
+            echo "### Release Files"
+            find release-upload -type f -name "*.zip" -printf "- \`%f\`\n" | sort
           } > release-notes.md
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG_NAME: ${{ needs.build.outputs.tag }}
           RELEASE_NAME: Lucky ${{ needs.build.outputs.version }}
         shell: bash
@@ -277,6 +346,7 @@ jobs:
               prerelease_args=(--prerelease)
             fi
             gh release create "$TAG_NAME" "${files[@]}" \
+              --target "${{ github.sha }}" \
               --title "$RELEASE_NAME" \
               --notes-file release-notes.md \
               "${prerelease_args[@]}"
