@@ -99,6 +99,19 @@ opkg remove lucky luci-i18n-lucky-zh-cn luci-app-lucky
 
 ![](./previews/001.png)
 
+## ⚡ 页面一键更新
+
+在「服务 → Lucky」页面底部内置了 **一键更新** 卡片，无需 SSH 即可把 Lucky 升级到最新版：
+
+- 显示「当前版本 → 最新版本」对比与更新状态（已是最新 / 发现新版本）；
+- 点击「检测最新版本」联机查询 GitHub 最新 Release；
+- 点击「一键更新到最新版」执行更新：复用本仓库的在线安装脚本，自动识别架构、下载并覆盖安装最新 APK、重启 Lucky 服务，过程中实时展示日志；
+- 「查看发布页」跳转到官方 Release 站点。
+
+更新只重启 Lucky 服务，不重启路由器本身；建议更新前先在 Lucky 后台备份配置。更新执行器位于 `/usr/libexec/lucky-update`。
+
+![一键更新卡片](./.preview-update/card-translated.png)
+
 ## 致谢
 
 - 核心引擎来自 [gdy666/lucky](https://github.com/gdy666/lucky)
