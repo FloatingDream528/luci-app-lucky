@@ -19,7 +19,8 @@
 				"/usr/bin/lucky": [ "exec" ],
 				"/usr/bin/lucky -setconf *": [ "exec" ],
 				"/etc/init.d/lucky": [ "exec" ],
-				"/etc/init.d/lucky *": [ "exec" ]
+				"/etc/init.d/lucky *": [ "exec" ],
+				"/usr/libexec/lucky-update": [ "exec" ]
 			},
 			"ubus": {
 				"file": [ "exec" ]

@@ -203,3 +203,66 @@ msgstr "确定要开启外网（WAN）访问 Lucky 管理后台吗？"
 
 msgid "Are you sure you want to disable external (WAN) access to the Lucky admin panel?"
 msgstr "确定要关闭外网（WAN）访问 Lucky 管理后台吗？"
+
+msgid "一键更新"
+msgstr "一键更新"
+
+msgid "当前版本"
+msgstr "当前版本"
+
+msgid "最新版本"
+msgstr "最新版本"
+
+msgid "未检测"
+msgstr "未检测"
+
+msgid "检测中…"
+msgstr "检测中…"
+
+msgid "检测失败"
+msgstr "检测失败"
+
+msgid "点击“检测最新版本”查看是否有更新"
+msgstr "点击“检测最新版本”查看是否有更新"
+
+msgid "已是最新版本"
+msgstr "已是最新版本"
+
+msgid "发现新版本，可一键更新"
+msgstr "发现新版本，可一键更新"
+
+msgid "检测最新版本"
+msgstr "检测最新版本"
+
+msgid "一键更新到最新版"
+msgstr "一键更新到最新版"
+
+msgid "查看发布页"
+msgstr "查看发布页"
+
+msgid "更新中…"
+msgstr "更新中…"
+
+msgid "正在启动更新…"
+msgstr "正在启动更新…"
+
+msgid "确认更新"
+msgstr "确认更新"
+
+msgid "将从网络下载并安装 Lucky 的最新版本。更新过程中 Lucky 服务会短暂重启（不会重启路由器本身），请勿关闭页面或断电。建议先在 Lucky 后台备份配置。"
+msgstr "将从网络下载并安装 Lucky 的最新版本。更新过程中 Lucky 服务会短暂重启（不会重启路由器本身），请勿关闭页面或断电。建议先在 Lucky 后台备份配置。"
+
+msgid "取消"
+msgstr "取消"
+
+msgid "开始更新"
+msgstr "开始更新"
+
+msgid "Lucky 更新完成，正在刷新页面…"
+msgstr "Lucky 更新完成，正在刷新页面…"
+
+msgid "Lucky 更新失败，请查看日志。"
+msgstr "Lucky 更新失败，请查看日志。"
+
+msgid "命令执行异常，请查看日志。"
+msgstr "命令执行异常，请查看日志。"

@@ -37,7 +37,21 @@ var STYLE_CSS = [
 	'	background: rgba(13, 110, 253, 0.14); color: #2b7de9 !important;',
 	'	border: 1px solid rgba(13, 110, 253, 0.35); transition: background 0.15s ease;',
 	'}',
-	'.lucky-admin-link:hover { background: rgba(13, 110, 253, 0.24); }'
+	'.lucky-admin-link:hover { background: rgba(13, 110, 253, 0.24); }',
+	'.lucky-update-card { border: 1px solid rgba(127,127,127,0.25); border-radius: 10px; padding: 16px 18px; background: rgba(127,127,127,0.05); }',
+	'.lucky-update-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }',
+	'.lucky-update-head .lucky-update-icon { font-size: 20px; line-height: 1; }',
+	'.lucky-update-head h3 { margin: 0; font-size: 16px; }',
+	'.lucky-update-vers { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; margin-bottom: 14px; font-size: 13px; }',
+	'.lucky-update-vers .ver-item { display: inline-flex; align-items: center; gap: 6px; }',
+	'.lucky-update-vers .ver-name { opacity: 0.7; }',
+	'.lucky-update-vers .ver-val { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-weight: 700; padding: 2px 8px; border-radius: 4px; background: rgba(127,127,127,0.14); }',
+	'.lucky-update-vers .ver-arrow { opacity: 0.5; }',
+	'.lucky-update-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }',
+	'.lucky-update-actions .btn { display: inline-flex; align-items: center; gap: 6px; }',
+	'.lucky-update-log { margin-top: 14px; max-height: 44vh; overflow: auto; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.55; white-space: pre-wrap; word-break: break-all; padding: 12px 14px; border-radius: 8px; background: rgba(0,0,0,0.06); border: 1px solid rgba(127,127,127,0.2); display: none; }',
+	'.lucky-spin { display: inline-block; width: 14px; height: 14px; border: 2px solid rgba(127,127,127,0.35); border-top-color: currentColor; border-radius: 50%; animation: lucky-spin 0.8s linear infinite; vertical-align: -2px; }',
+	'@keyframes lucky-spin { to { transform: rotate(360deg); } }'
 ].join('\n');
 
 function getServiceStatus() {
@@ -88,6 +102,168 @@ function showToast(msg, type) {
 				note.parentNode.removeChild(note);
 		}, 3500);
 	}
+}
+
+var LUCKY_UPDATE_BIN = '/usr/libexec/lucky-update';
+var luckyUpdating = false;
+
+// 通过后端 --check 查询当前/最新版本（失败返回 null）
+function fetchVersionInfo() {
+	return L.resolveDefault(fs.exec(LUCKY_UPDATE_BIN, ['--check']), null).then(function (res) {
+		if (!res || res.code !== 0 || !res.stdout)
+			return null;
+		var info = {};
+		String(res.stdout).split('\n').forEach(function (line) {
+			var m = line.match(/^(current|latest)=(.*)$/);
+			if (m)
+				info[m[1]] = m[2].trim();
+		});
+		return info.latest ? info : null;
+	});
+}
+
+// 执行一键更新：把脚本完整输出展示到日志框
+function runLuckyUpdate(btn, logEl) {
+	if (luckyUpdating)
+		return;
+	luckyUpdating = true;
+
+	var origLabel = btn.textContent;
+	btn.disabled = true;
+	btn.textContent = _('更新中…');
+	logEl.style.display = 'block';
+	logEl.textContent = _('正在启动更新…') + '\n';
+
+	return fs.exec(LUCKY_UPDATE_BIN, []).then(function (res) {
+		var out = (res && res.stdout) ? res.stdout : '';
+		var err = (res && res.stderr) ? res.stderr : '';
+		logEl.textContent = out + (err ? (String.fromCharCode(10) + '[stderr]' + String.fromCharCode(10) + err) : '');
+		logEl.scrollTop = logEl.scrollHeight;
+		var ok = res && res.code === 0;
+		showToast(ok ? _('Lucky 更新完成，正在刷新页面…') : _('Lucky 更新失败，请查看日志。'), ok ? 'info' : 'danger');
+		if (ok) {
+			window.setTimeout(function () { window.location.reload(); }, 1600);
+		} else {
+			btn.disabled = false;
+			btn.textContent = origLabel;
+		}
+	}).catch(function (e) {
+		logEl.textContent = String(e && e.message ? e.message : e);
+		showToast(_('命令执行异常，请查看日志。'), 'danger');
+		btn.disabled = false;
+		btn.textContent = origLabel;
+	}).then(function () {
+		luckyUpdating = false;
+	});
+}
+
+function confirmLuckyUpdate(btn, logEl) {
+	ui.showModal(_('确认更新'), [
+		E('p', {}, _('将从网络下载并安装 Lucky 的最新版本。更新过程中 Lucky 服务会短暂重启（不会重启路由器本身），请勿关闭页面或断电。建议先在 Lucky 后台备份配置。')),
+		E('div', { 'class': 'right' }, [
+			E('button', { 'class': 'btn', 'click': ui.hideModal }, _('取消')),
+			' ',
+			E('button', {
+				'class': 'btn cbi-button-positive',
+				'click': function () { ui.hideModal(); runLuckyUpdate(btn, logEl); }
+			}, _('开始更新'))
+		])
+	]);
+}
+
+// 构造“一键更新”卡片（自包含状态，避免被 form 异步渲染打断）
+function buildUpdateCard(installed, currentVersion) {
+	var state = {
+		curVer: installed ? (currentVersion || '-') : '-',
+		latestVer: null,
+		checking: false
+	};
+
+	var curVal = E('span', { 'class': 'ver-val' }, state.curVer);
+	var latestVal = E('span', { 'class': 'ver-val' }, _('未检测'));
+	var logEl = E('div', { 'class': 'lucky-update-log' });
+	var hintWrap = E('span', { 'class': 'ver-item' });
+
+	function updateHint() {
+		var node;
+		if (!state.latestVer)
+			node = E('span', { 'class': 'lucky-badge secondary' }, _('点击“检测最新版本”查看是否有更新'));
+		else if (state.latestVer === state.curVer)
+			node = E('span', { 'class': 'lucky-badge success' }, _('已是最新版本'));
+		else
+			node = E('span', { 'class': 'lucky-badge danger' }, _('发现新版本，可一键更新'));
+		dom.content(hintWrap, node);
+	}
+	updateHint();
+
+	var checkBtn = E('button', {
+		'type': 'button',
+		'class': 'btn cbi-button',
+		'click': function () {
+			if (state.checking) return;
+			state.checking = true;
+			checkBtn.disabled = true;
+			latestVal.textContent = _('检测中…');
+			fetchVersionInfo().then(function (info) {
+				if (info) {
+					if (info.current && info.current !== 'unknown') {
+						state.curVer = info.current;
+						curVal.textContent = info.current;
+					}
+					state.latestVer = info.latest;
+					latestVal.textContent = info.latest;
+				} else {
+					latestVal.textContent = _('检测失败');
+				}
+				updateHint();
+			}).catch(function () {
+				latestVal.textContent = _('检测失败');
+			}).then(function () {
+				state.checking = false;
+				checkBtn.disabled = false;
+			});
+		}
+	}, _('检测最新版本'));
+
+	var updateBtn = E('button', {
+		'type': 'button',
+		'class': 'btn cbi-button-positive cbi-button-action',
+		'click': function () { confirmLuckyUpdate(updateBtn, logEl); }
+	}, _('一键更新到最新版'));
+
+	var versRow = E('div', { 'class': 'lucky-update-vers' }, [
+		E('span', { 'class': 'ver-item' }, [
+			E('span', { 'class': 'ver-name' }, _('当前版本')),
+			curVal
+		]),
+		E('span', { 'class': 'ver-arrow' }, '→'),
+		E('span', { 'class': 'ver-item' }, [
+			E('span', { 'class': 'ver-name' }, _('最新版本')),
+			latestVal
+		]),
+		hintWrap
+	]);
+
+	var actions = E('div', { 'class': 'lucky-update-actions' }, [
+		updateBtn,
+		checkBtn,
+		E('a', {
+			'class': 'btn cbi-button',
+			'href': 'https://release.66666.host/',
+			'target': '_blank',
+			'rel': 'noopener noreferrer'
+		}, [ _('查看发布页'), E('span', { 'aria-hidden': 'true' }, ' ↗') ])
+	]);
+
+	return E('div', { 'class': 'cbi-section lucky-panel lucky-update-card' }, [
+		E('div', { 'class': 'lucky-update-head' }, [
+			E('span', { 'class': 'lucky-update-icon', 'aria-hidden': 'true' }, '🚀'),
+			E('h3', {}, _('一键更新'))
+		]),
+		versRow,
+		actions,
+		logEl
+	]);
 }
 
 function setLuckyConf(configDir, key, value) {
@@ -596,7 +772,8 @@ return view.extend({
 				makeRow(_('Admin Web Port'), refs.httpPort),
 				makeRow(_('Safe URL'), refs.safeUrl),
 				makeRow(_('Allow Internet Access'), refs.allowInternet)
-			])
+			]),
+			buildUpdateCard(state.installed, (state.detail && state.detail.Version) || '-')
 		]);
 
 		renderDashboard();
