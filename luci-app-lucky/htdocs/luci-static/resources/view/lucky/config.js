@@ -672,20 +672,12 @@ return view.extend({
 		function renderDashboard() {
 			dom.content(refs.arch, E('span', { 'class': 'lucky-val-text' }, state.arch || '-'));
 
-			var latestBtn = E('button', {
-				'type': 'button',
-				'class': 'btn cbi-button cbi-button-action',
-				'click': function() {
-					window.open('https://release.66666.host/', '_blank', 'noopener,noreferrer');
-				}
-			}, _('Check Latest Version'));
-
 			if (!state.installed) {
 				var notInst = function() {
 					return E('span', { 'class': 'lucky-badge danger' }, _('Not installed'));
 				};
 				dom.content(refs.installStatus, notInst());
-				dom.content(refs.version, [notInst(), latestBtn]);
+				dom.content(refs.version, notInst());
 				dom.content(refs.compileTime, notInst());
 				dom.content(refs.loginInfo, notInst());
 				dom.content(refs.httpPort, notInst());
@@ -699,10 +691,7 @@ return view.extend({
 			var conf = state.baseConf || {};
 
 			dom.content(refs.installStatus, E('span', { 'class': 'lucky-badge success' }, _('Installed')));
-			dom.content(refs.version, [
-				E('span', { 'class': 'lucky-val-text' }, detail.Version || '-'),
-				latestBtn
-			]);
+			dom.content(refs.version, E('span', { 'class': 'lucky-val-text' }, detail.Version || '-'));
 			dom.content(refs.compileTime, E('span', { 'class': 'lucky-val-text' }, detail.Date || '-'));
 
 			dom.content(refs.loginInfo, [

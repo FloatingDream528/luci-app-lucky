@@ -51,9 +51,6 @@ msgstr "当前 CPU 架构"
 msgid "Lucky Version"
 msgstr "当前版本"
 
-msgid "Check Latest Version"
-msgstr "查询最新"
-
 msgid "Compilation Time"
 msgstr "编译时间"
 
