@@ -38,18 +38,15 @@ var STYLE_CSS = [
 	'	border: 1px solid rgba(13, 110, 253, 0.35); transition: background 0.15s ease;',
 	'}',
 	'.lucky-admin-link:hover { background: rgba(13, 110, 253, 0.24); }',
-	'.lucky-update-card { border: 1px solid rgba(127,127,127,0.25); border-radius: 10px; padding: 16px 18px; background: rgba(127,127,127,0.05); }',
-	'.lucky-update-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }',
-	'.lucky-update-head .lucky-update-icon { font-size: 20px; line-height: 1; }',
-	'.lucky-update-head h3 { margin: 0; font-size: 16px; }',
-	'.lucky-update-vers { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; margin-bottom: 14px; font-size: 13px; }',
+	'.lucky-ver-wrap { display: flex; flex-direction: column; gap: 10px; }',
+	'.lucky-update-vers { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; font-size: 13px; }',
 	'.lucky-update-vers .ver-item { display: inline-flex; align-items: center; gap: 6px; }',
 	'.lucky-update-vers .ver-name { opacity: 0.7; }',
 	'.lucky-update-vers .ver-val { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-weight: 700; padding: 2px 8px; border-radius: 4px; background: rgba(127,127,127,0.14); }',
 	'.lucky-update-vers .ver-arrow { opacity: 0.5; }',
-	'.lucky-update-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }',
+	'.lucky-update-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }',
 	'.lucky-update-actions .btn { display: inline-flex; align-items: center; gap: 6px; }',
-	'.lucky-update-log { margin-top: 14px; max-height: 44vh; overflow: auto; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.55; white-space: pre-wrap; word-break: break-all; padding: 12px 14px; border-radius: 8px; background: rgba(0,0,0,0.06); border: 1px solid rgba(127,127,127,0.2); display: none; }',
+	'.lucky-update-log { max-height: 40vh; overflow: auto; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.55; white-space: pre-wrap; word-break: break-all; padding: 12px 14px; border-radius: 8px; background: rgba(0,0,0,0.06); border: 1px solid rgba(127,127,127,0.2); display: none; }',
 	'.lucky-spin { display: inline-block; width: 14px; height: 14px; border: 2px solid rgba(127,127,127,0.35); border-top-color: currentColor; border-radius: 50%; animation: lucky-spin 0.8s linear infinite; vertical-align: -2px; }',
 	'@keyframes lucky-spin { to { transform: rotate(360deg); } }'
 ].join('\n');
@@ -171,8 +168,9 @@ function confirmLuckyUpdate(btn, logEl) {
 	]);
 }
 
-// 构造“一键更新”卡片（自包含状态，避免被 form 异步渲染打断）
-function buildUpdateCard(installed, currentVersion) {
+// 构造「版本 + 一键更新」融合节点：版本展示与更新操作合在同一行
+// 返回 { node, setVersion }，setVersion 用于在数据加载后更新当前版本号
+function buildVersionRow(installed, currentVersion) {
 	var state = {
 		curVer: installed ? (currentVersion || '-') : '-',
 		latestVer: null,
@@ -180,19 +178,24 @@ function buildUpdateCard(installed, currentVersion) {
 	};
 
 	var curVal = E('span', { 'class': 'ver-val' }, state.curVer);
-	var latestVal = E('span', { 'class': 'ver-val' }, _('未检测'));
-	var logEl = E('div', { 'class': 'lucky-update-log' });
+	var latestWrap = E('span', { 'class': 'ver-item', style: 'display:none;' }, [
+		E('span', { 'class': 'ver-arrow' }, '→'),
+		E('span', { 'class': 'ver-name' }, _('最新版本')),
+		E('span', { 'class': 'ver-val' }, _('未检测'))
+	]);
+	var latestVal = latestWrap.childNodes[2];
 	var hintWrap = E('span', { 'class': 'ver-item' });
+	var logEl = E('div', { 'class': 'lucky-update-log' });
 
 	function updateHint() {
 		var node;
 		if (!state.latestVer)
-			node = E('span', { 'class': 'lucky-badge secondary' }, _('点击“检测最新版本”查看是否有更新'));
+			node = null;
 		else if (state.latestVer === state.curVer)
 			node = E('span', { 'class': 'lucky-badge success' }, _('已是最新版本'));
 		else
-			node = E('span', { 'class': 'lucky-badge danger' }, _('发现新版本，可一键更新'));
-		dom.content(hintWrap, node);
+			node = E('span', { 'class': 'lucky-badge danger' }, _('发现新版本'));
+		dom.content(hintWrap, node || '');
 	}
 	updateHint();
 
@@ -203,6 +206,7 @@ function buildUpdateCard(installed, currentVersion) {
 			if (state.checking) return;
 			state.checking = true;
 			checkBtn.disabled = true;
+			latestWrap.style.display = '';
 			latestVal.textContent = _('检测中…');
 			fetchVersionInfo().then(function (info) {
 				if (info) {
@@ -227,43 +231,36 @@ function buildUpdateCard(installed, currentVersion) {
 
 	var updateBtn = E('button', {
 		'type': 'button',
-		'class': 'btn cbi-button-positive cbi-button-action',
+		'class': 'btn cbi-button-positive',
 		'click': function () { confirmLuckyUpdate(updateBtn, logEl); }
-	}, _('一键更新到最新版'));
+	}, _('一键更新'));
 
-	var versRow = E('div', { 'class': 'lucky-update-vers' }, [
-		E('span', { 'class': 'ver-item' }, [
-			E('span', { 'class': 'ver-name' }, _('当前版本')),
-			curVal
+	var node = E('div', { 'class': 'lucky-ver-wrap' }, [
+		E('div', { 'class': 'lucky-update-vers' }, [
+			curVal,
+			latestWrap,
+			hintWrap
 		]),
-		E('span', { 'class': 'ver-arrow' }, '→'),
-		E('span', { 'class': 'ver-item' }, [
-			E('span', { 'class': 'ver-name' }, _('最新版本')),
-			latestVal
+		E('div', { 'class': 'lucky-update-actions' }, [
+			updateBtn,
+			checkBtn,
+			E('a', {
+				'class': 'btn cbi-button',
+				'href': 'https://release.66666.host/',
+				'target': '_blank',
+				'rel': 'noopener noreferrer'
+			}, [ _('发布页'), E('span', { 'aria-hidden': 'true' }, ' ↗') ])
 		]),
-		hintWrap
-	]);
-
-	var actions = E('div', { 'class': 'lucky-update-actions' }, [
-		updateBtn,
-		checkBtn,
-		E('a', {
-			'class': 'btn cbi-button',
-			'href': 'https://release.66666.host/',
-			'target': '_blank',
-			'rel': 'noopener noreferrer'
-		}, [ _('查看发布页'), E('span', { 'aria-hidden': 'true' }, ' ↗') ])
-	]);
-
-	return E('div', { 'class': 'cbi-section lucky-panel lucky-update-card' }, [
-		E('div', { 'class': 'lucky-update-head' }, [
-			E('span', { 'class': 'lucky-update-icon', 'aria-hidden': 'true' }, '🚀'),
-			E('h3', {}, _('一键更新'))
-		]),
-		versRow,
-		actions,
 		logEl
 	]);
+
+	return {
+		node: node,
+		setVersion: function (v) {
+			state.curVer = v || '-';
+			curVal.textContent = state.curVer;
+		}
+	};
 }
 
 function setLuckyConf(configDir, key, value) {
@@ -359,7 +356,6 @@ return view.extend({
 			installStatus: E('div', { 'class': 'lucky-inline' }),
 			runStatus: E('div', { 'class': 'lucky-inline' }),
 			arch: E('div', { 'class': 'lucky-inline' }),
-			version: E('div', { 'class': 'lucky-inline' }),
 			compileTime: E('div', { 'class': 'lucky-inline' }),
 			adminLink: E('div', { 'class': 'lucky-inline' }),
 			loginInfo: E('div', { 'class': 'lucky-inline' }),
@@ -367,6 +363,9 @@ return view.extend({
 			safeUrl: E('div', { 'class': 'lucky-inline' }),
 			allowInternet: E('div', { 'class': 'lucky-inline' })
 		};
+
+		// 版本 + 一键更新 融合节点（在「Lucky 版本」行内展示）
+		var verRow = buildVersionRow(state.installed, (state.detail && state.detail.Version) || '-');
 
 		function refreshAll() {
 			return uci.unload('lucky')
@@ -677,7 +676,6 @@ return view.extend({
 					return E('span', { 'class': 'lucky-badge danger' }, _('Not installed'));
 				};
 				dom.content(refs.installStatus, notInst());
-				dom.content(refs.version, notInst());
 				dom.content(refs.compileTime, notInst());
 				dom.content(refs.loginInfo, notInst());
 				dom.content(refs.httpPort, notInst());
@@ -691,7 +689,8 @@ return view.extend({
 			var conf = state.baseConf || {};
 
 			dom.content(refs.installStatus, E('span', { 'class': 'lucky-badge success' }, _('Installed')));
-			dom.content(refs.version, E('span', { 'class': 'lucky-val-text' }, detail.Version || '-'));
+			if (verRow)
+				verRow.setVersion(detail.Version || '-');
 			dom.content(refs.compileTime, E('span', { 'class': 'lucky-val-text' }, detail.Date || '-'));
 
 			dom.content(refs.loginInfo, [
@@ -751,7 +750,7 @@ return view.extend({
 				makeRow(_('Installation Status'), refs.installStatus),
 				makeRow(_('Lucky Status'), refs.runStatus),
 				makeRow(_('Lucky Arch'), refs.arch),
-				makeRow(_('Lucky Version'), refs.version),
+				makeRow(_('Lucky Version'), verRow.node),
 				makeRow(_('Compilation Time'), refs.compileTime)
 			]),
 			E('div', { 'class': 'cbi-section lucky-panel' }, [
@@ -761,8 +760,7 @@ return view.extend({
 				makeRow(_('Admin Web Port'), refs.httpPort),
 				makeRow(_('Safe URL'), refs.safeUrl),
 				makeRow(_('Allow Internet Access'), refs.allowInternet)
-			]),
-			buildUpdateCard(state.installed, (state.detail && state.detail.Version) || '-')
+			])
 		]);
 
 		renderDashboard();
