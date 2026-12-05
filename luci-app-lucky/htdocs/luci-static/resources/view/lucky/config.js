@@ -274,63 +274,48 @@ function setLuckyConf(configDir, key, value) {
 			var errMsg = (res && (res.stderr || res.stdout)) ? (res.stderr || res.stdout).trim() : _('Command execution failed.');
 			return Promise.reject(new Error(errMsg));
 		}
-		return res;
+		// 配置已变更，清除信息缓存，保证页面读到最新值
+		return L.resolveDefault(fs.exec('/usr/libexec/lucky-update', ['--purge']), null).then(function() {
+			return res;
+		});
 	});
 }
 
 function queryLuckyData() {
 	var configDir = getConfigDir();
 
+	// 一次调用 /usr/libexec/lucky-update --info 取得全部信息（带服务端缓存），
+	// 避免原来分 4 次 exec（含 2 次启动 lucky，每次约 2~3s）导致页面打开很慢。
 	return Promise.all([
 		getServiceStatus(),
-		L.resolveDefault(fs.stat('/usr/bin/lucky'), null),
-		L.resolveDefault(fs.exec('/usr/bin/luckyarch'), null),
-		L.resolveDefault(fs.exec('/usr/bin/lucky', ['-info']), null)
+		L.resolveDefault(fs.exec('/usr/libexec/lucky-update', ['--info']), null)
 	]).then(function(res) {
 		var running = res[0];
-		var binStat = res[1];
-		var archRes = res[2];
-		var infoRes = res[3];
-		var arch = (archRes && archRes.code === 0 && archRes.stdout) ? archRes.stdout.trim() : '-';
-		var installed = !!(binStat && infoRes && infoRes.code === 0 && infoRes.stdout && infoRes.stdout.trim());
+		var infoRes = res[1];
+		var data = null;
+		if (infoRes && infoRes.code === 0 && infoRes.stdout) {
+			try { data = JSON.parse(infoRes.stdout.trim()); } catch (e) {}
+		}
 
-		if (!installed) {
+		if (!data || !data.installed) {
 			return {
 				running: running,
 				installed: false,
-				arch: arch,
+				arch: (data && data.arch) || '-',
 				detail: null,
 				baseConf: null,
 				configDir: configDir
 			};
 		}
 
-		var detail = null;
-		try {
-			detail = JSON.parse(infoRes.stdout.trim());
-		} catch (e) {}
-
-		return L.resolveDefault(
-			fs.exec('/usr/bin/lucky', ['-baseConfInfo', '-cd', configDir]),
-			null
-		).then(function(confRes) {
-			var baseConf = null;
-			try {
-				if (confRes && confRes.code === 0 && confRes.stdout) {
-					var parsed = JSON.parse(confRes.stdout.trim());
-					baseConf = parsed ? (parsed.BaseConfigure || null) : null;
-				}
-			} catch (e) {}
-
-			return {
-				running: running,
-				installed: true,
-				arch: arch,
-				detail: detail,
-				baseConf: baseConf,
-				configDir: configDir
-			};
-		});
+		return {
+			running: running,
+			installed: true,
+			arch: data.arch || '-',
+			detail: data.info || null,
+			baseConf: data.baseConf ? (data.baseConf.BaseConfigure || null) : null,
+			configDir: data.configdir || configDir
+		};
 	});
 }
 

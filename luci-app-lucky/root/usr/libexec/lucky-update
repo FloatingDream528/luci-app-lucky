@@ -50,11 +50,69 @@ latest_version() {
 }
 
 # 仅查询版本，不执行更新：  /usr/libexec/lucky-update --check
+# 当前版本优先从信息缓存读取，避免为此单独启动一次 lucky（约 2~3s）
 if [ "${1:-}" = "--check" ]; then
-	echo "current=$(cur_version)"
+	cur=""
+	if [ -f /tmp/lucky-info.cache ]; then
+		cur="$(sed -n 's/.*"Version":"\([^"]*\)".*/\1/p' /tmp/lucky-info.cache 2>/dev/null | head -n 1)"
+	fi
+	[ -n "$cur" ] || cur="$(cur_version)"
+	echo "current=$cur"
 	echo "latest=$(latest_version 2>/dev/null || echo '')"
 	exit 0
 fi
+
+# ---- 信息缓存：避免每次开页面都启动 lucky（单次启动约 2~3s） ----
+# 输出 JSON：{ "installed":bool, "arch":.., "info":{...}, "baseConf":{...} }
+# 缓存文件 /tmp/lucky-info.cache，带时间戳；--refresh 强制刷新；--purge 清除
+INFO_CACHE="/tmp/lucky-info.cache"
+CONFDIR_FILE="$(uci -q get lucky.@lucky[0].configdir 2>/dev/null || true)"
+[ -n "$CONFDIR_FILE" ] || CONFDIR_FILE="/etc/config/lucky.daji"
+
+gen_info_cache() {
+	_tmp="$INFO_CACHE.$$"
+	installed=false
+	arch="$(/usr/bin/luckyarch 2>/dev/null | head -n 1)"
+	if [ -x /usr/bin/lucky ]; then
+		info="$(/usr/bin/lucky -info 2>/dev/null | head -n 1)"
+		if [ -n "$info" ]; then
+			installed=true
+			base="$(/usr/bin/lucky -baseConfInfo -cd "$CONFDIR_FILE" 2>/dev/null | head -n 1)"
+		fi
+	fi
+	[ -n "$info" ] || info='null'
+	[ -n "$base" ] || base='null'
+	{
+		printf '{"ts":%s,"installed":%s,"arch":"%s","configdir":"%s","info":%s,"baseConf":%s}\n' \
+			"$(date +%s)" "$installed" "$arch" "$CONFDIR_FILE" "$info" "$base"
+	} > "$_tmp" 2>/dev/null && mv "$_tmp" "$INFO_CACHE"
+}
+
+case "${1:-}" in
+	--purge)
+		rm -f "$INFO_CACHE"
+		exit 0
+		;;
+	--refresh)
+		gen_info_cache
+		[ -f "$INFO_CACHE" ] && cat "$INFO_CACHE"
+		exit 0
+		;;
+	--info)
+		# 缓存存在且有效（5 分钟内视为新鲜；配置/更新变更时会主动 --purge）则直接返回
+		fresh=0
+		if [ -f "$INFO_CACHE" ]; then
+			now="$(date +%s)"
+			ts="$(sed -n 's/^{"ts":\([0-9]*\).*/\1/p' "$INFO_CACHE" 2>/dev/null)"
+			[ -n "$ts" ] && [ $((now - ts)) -lt 300 ] && fresh=1
+		fi
+		if [ "$fresh" -ne 1 ]; then
+			gen_info_cache
+		fi
+		[ -f "$INFO_CACHE" ] && cat "$INFO_CACHE"
+		exit 0
+		;;
+esac
 
 # 并发保护
 if [ -f "$LOCK" ]; then
@@ -86,6 +144,7 @@ fi
 
 # 兜底：确保菜单/缓存已刷新（online-install.sh 内已做，这里再保险一次）
 rm -rf /tmp/luci-indexcache* /tmp/luci-modulecache/ 2>/dev/null || true
+rm -f /tmp/lucky-info.cache 2>/dev/null || true
 /etc/init.d/rpcd reload >/dev/null 2>&1 || true
 /etc/init.d/uhttpd reload >/dev/null 2>&1 || true
 
