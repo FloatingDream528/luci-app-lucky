@@ -8,6 +8,7 @@ fi
 
 RELEASE_ROOT="${LUCKY_RELEASE_ROOT:-https://release.66666.host}"
 CORE_ARCH="${LUCKY_CORE_ARCH:-x86_64}"
+VARIANT="${LUCKY_VARIANT:-lucky}"
 TARGET_TAG="${LUCKY_TARGET_TAG:-}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
@@ -86,12 +87,13 @@ if [ "$CHECK_ONLY" -eq 1 ]; then
 fi
 
 tag_html="$(fetch "${RELEASE_ROOT}/${latest_tag}/")"
+# 增加不同lucky版本选择
 release_subdir="$(
-	printf '%s\n' "$tag_html" |
-		grep -Eo '\./[0-9][^"/]*_lucky/' |
-		sed 's#^\./##; s#/$##' |
-		grep -v '_docker$' |
-		head -n 1 || true
+    printf '%s\n' "$tag_html" |
+		grep -Eo "\./[0-9][^\"/]*_${VARIANT}/" |
+        sed 's#^\./##; s#/$##' |
+        grep -v '_docker$' |
+        head -n 1 || true
 )"
 
 if [ -z "$release_subdir" ]; then
@@ -101,20 +103,20 @@ fi
 
 release_dir="${latest_tag}/${release_subdir}"
 release_html="$(fetch "${RELEASE_ROOT}/${release_dir}/")"
+# 增加不同lucky版本选择
 source_file="$(
 	printf '%s\n' "$release_html" |
-		grep -Eo "lucky_[^\"<> ]+_Linux_${CORE_ARCH}\\.tar\\.gz" |
-		sort -u |
-		head -n 1 || true
+		grep -Eo "lucky_[^\"<> ]+_Linux_${CORE_ARCH}(_${VARIANT})?\\.tar\\.gz" |
+    	sort -u |
+    	head -n 1 || true
 )"
 
 if [ -z "$source_file" ]; then
 	echo "未在 ${RELEASE_ROOT}/${release_dir}/ 找到 Linux_${CORE_ARCH} 核心包。" >&2
 	exit 1
 fi
-
-upstream_version="${source_file#lucky_}"
-upstream_version="${upstream_version%_Linux_${CORE_ARCH}.tar.gz}"
+# 修正 upstream_version 提取（兼容 _lucky 后缀变体文件名）
+upstream_version="$(echo "$source_file" | sed -n 's/lucky_\([0-9]\+\.[0-9]\+\.[0-9]\+\)_.*/\1/p')"
 source_url="${RELEASE_ROOT}/${release_dir}/${source_file}"
 
 # 保存到 lucky/dl/ 目录：openwrt/gh-action-sdk 会将工作区挂载为 /feed，
@@ -147,6 +149,7 @@ export SOURCE_HASH="$source_hash"
 export RELEASE_ROOT
 export SOURCE_URL="$source_url"
 export LUCKY_TAG="$latest_tag"
+export LUCKY_SOURCE_FILE="$source_file"
 
 "$PYTHON_BIN" <<'PY'
 import os
@@ -178,6 +181,10 @@ update_assignments(
         "LUCKY_CORE_ARCH": os.environ["CORE_ARCH"],
         "LUCKY_RELEASE_DIR": os.environ["RELEASE_DIR"],
         "PKG_HASH": os.environ["SOURCE_HASH"],
+        # 上游将 PKG_SOURCE 改为由 LUCKY_TARBALL_NAME 推导（且位于 ifeq 缩进块内），
+        # 因此变体包名需覆盖 LUCKY_TARBALL_NAME，才能同时作用于
+        # PREFETCHED_TARBALL / PKG_SOURCE / SOURCE_TARBALL。
+        "LUCKY_TARBALL_NAME": os.environ["LUCKY_SOURCE_FILE"],
     },
 )
 
