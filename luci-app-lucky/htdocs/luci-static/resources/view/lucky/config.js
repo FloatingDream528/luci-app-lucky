@@ -104,6 +104,16 @@ function showToast(msg, type) {
 var LUCKY_UPDATE_BIN = '/usr/libexec/lucky-update';
 var luckyUpdating = false;
 
+// 版本号归一并比较：Release tag 可能带 _beta/_alpha/_rc 等预发布后缀，
+// 而 lucky -info 的 Version 不带后缀（如 3.10.0_beta 与 3.10.0），
+// 严格相等比较会误报「发现新版本」，因此先去掉后缀再比较。
+function normalizeVersion(v) {
+	return String(v == null ? '' : v).replace(/[_-]?(alpha|beta|rc)\d*$/i, '');
+}
+function isSameVersion(a, b) {
+	return normalizeVersion(a) === normalizeVersion(b);
+}
+
 // 通过后端 --check 查询当前/最新版本（失败返回 null）
 function fetchVersionInfo() {
 	return L.resolveDefault(fs.exec(LUCKY_UPDATE_BIN, ['--check']), null).then(function (res) {
@@ -191,7 +201,7 @@ function buildVersionRow(installed, currentVersion) {
 		var node;
 		if (!state.latestVer)
 			node = null;
-		else if (state.latestVer === state.curVer)
+		else if (isSameVersion(state.latestVer, state.curVer))
 			node = E('span', { 'class': 'lucky-badge success' }, _('已是最新版本'));
 		else
 			node = E('span', { 'class': 'lucky-badge danger' }, _('发现新版本'));

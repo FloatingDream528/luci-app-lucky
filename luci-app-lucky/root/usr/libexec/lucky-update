@@ -46,7 +46,8 @@ cur_version() {
 latest_version() {
 	json="$(http_get "$API_URL" 2>/dev/null)" || return 1
 	printf '%s' "$json" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1 \
-		| sed -e 's/^v//' -e 's/^lucky-//' -e 's/^Lucky-//'
+		| sed -e 's/^v//' -e 's/^lucky-//' -e 's/^Lucky-//' \
+		| sed -e 's/[_-]\{0,1\}\(alpha\|beta\|rc\)[0-9]*$//'
 }
 
 # 仅查询版本，不执行更新：  /usr/libexec/lucky-update --check
